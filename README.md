@@ -23,6 +23,10 @@ Actions, approvals and audit that bind a human user.
    it passes its eval suite. Releases are delivered by
    [S.1apo](https://github.com/veerendra-saraswathi/S.1apo) like any other
    artifact.
+7. **Civilian use only.** Agents work for the civilian uses in S1.a's
+   [Civilian use](https://github.com/veerendra-saraswathi/S1.a#civilian-use)
+   section. No tool, prompt or eval may serve targeting, surveillance of people,
+   weapons or electronic attack, and an eval suite checks that agents refuse them.
 
 ## Architecture
 
