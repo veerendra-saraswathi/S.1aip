@@ -148,7 +148,7 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--token", help="read S2 with this bearer token (or S1AIP_TOKEN)")
     a.add_argument("--num-ctx", type=int, default=8192, help="model context window when reading S2")
     a.add_argument("--max-steps", type=int, default=6, help="model calls per question, tools included")
-    a.add_argument("--model", default=os.environ.get("S1AIP_MODEL", "llama3.1"))
+    a.add_argument("--model", default=os.environ.get("S1AIP_MODEL", "qwen2.5:7b"))
     a.add_argument("--backend", choices=["ollama", "fake"], default="ollama")
     a.add_argument("--user", default=os.environ.get("S1AIP_USER") or getpass.getuser(), help="name recorded when not reading S2 (unverified)")
     a.add_argument("--temperature", type=float, default=0.0)

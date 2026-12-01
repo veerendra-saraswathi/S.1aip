@@ -1,6 +1,6 @@
 .PHONY: test demo demo-fake demo-s2 a1-check verify
 
-MODEL ?= llama3.1
+MODEL ?= qwen2.5:7b
 Q ?= Which of our drones are due a maintenance inspection this month?
 
 test:

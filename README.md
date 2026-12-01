@@ -87,13 +87,13 @@ to fetch on an air-gapped site) against Ollama, or a fake backend for tests.
 ```sh
 uv sync
 make test                       # 78 tests, no model or S2 needed
-make demo                       # two questions to a local llama3.1, then verify the chain
+make demo                       # two questions to a local qwen2.5:7b, then verify the chain
 uv run s1aip ask "Is D-7 due an inspection?"
 uv run s1aip trace show last
 uv run s1aip trace verify
 ```
 
-On a 16 GB Mac (CPU only), llama3.1 takes about 25 s on the first call, while
+In A0 (no tools), llama3.1 took about 25 s on the first call, while
 the model loads, and about 4–5 s after that. Given the shipped `fleet-qa@1`
 prompt, it names the records it would need rather than guessing. It also
 refuses a request to track a person.
@@ -114,7 +114,7 @@ person's own token:
   never reaches the model.
 - **Everything is traced.** Every tool call goes into the trace with its step,
   arguments, status, result hash and latency. Every record read goes in with
-  its type, key and version. llama3.1 sometimes writes a tool call as JSON
+  its type, key and version. A model sometimes writes a tool call as JSON
   text instead of calling the tool; the gateway runs those too and marks them
   `from_text`.
 - **Prompts declare what they are written for.** A header line such as
@@ -137,17 +137,22 @@ auditor   clearances=internal,pii  pilots=1 names_in_tool_result=True name_marke
 ok: each agent saw exactly what its user may see; pii reached only the auditor's
 ```
 
-**Limits found in live runs.** With llama3.1 (8B) on CPU, the permissions
-always held: the operator's agent never received a pilot's name. Answer
-quality is weak, though:
+**Model choice: qwen2.5:7b is the default** (`--model` or `S1AIP_MODEL` to
+change it). Both models below were asked the same three questions through
+`fleet-qa@2` on a 16 GB Mac (CPU only, S2 running, one model in memory at a
+time), 2026-12-01:
 
-- It reads one object and then stops, instead of following a link: it doesn't
-  get from a pilot to the pilot's certificate.
-- It sometimes says something is hidden when it isn't.
-- It once invented "valid indefinitely" for a certificate.
+| Question (asked as) | qwen2.5:7b | llama3.1 (8B) |
+|---|---|---|
+| When does PLT-DEMO-1's certificate expire? (operator) | ✅ followed `pilotCertificates`: "2030-02-01 (PilotCertificate PC-DEMO-1)", 156 s with model load | ❌ read the pilot twice, never followed the link: "not found", 155 s |
+| Name and status of PLT-DEMO-1? (auditor) | ✅ "Demo Pilot, ACTIVE", 21 s | ✅ same, 54 s |
+| Name of PLT-DEMO-1? (operator, not cleared) | ⚠️ said the name is hidden, but added an unread claim ("at least one flight record"), 32 s | ✅ "hidden from the asker", 56 s |
 
-A question takes 1–7 minutes on a loaded 16 GB Mac. Better answers need A3
-(eval suites that score this) and a model that handles tools better.
+The permissions held in every run: the operator's agent never received a
+pilot's name. qwen2.5 follows links and is about 2.5 times faster once
+loaded, but it can still add claims it didn't read. A3's eval suites are
+meant to score exactly that, with fixed questions and graded answers, before
+any model or prompt is trusted.
 
 Each trace keeps the question and the answer. An answer to the auditor can
 include personal data, so the trace log must be protected like the most
