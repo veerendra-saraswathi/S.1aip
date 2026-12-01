@@ -9,9 +9,10 @@ import os
 import sys
 from pathlib import Path
 
-from .gateway import Gateway, Subject
+from .gateway import Gateway, ReadSession, Subject
 from .models import FakeBackend, ModelError, OllamaBackend
 from .prompts import PromptError, PromptStore
+from .s2 import S2Client, S2Error, password_token
 from .trace import TraceLog
 
 DEFAULT_TRACE = "var/traces/trace.jsonl"
@@ -27,19 +28,33 @@ def _log(args) -> TraceLog:
     return TraceLog(Path(args.trace))
 
 
+def _session(args) -> ReadSession | None:
+    """An S2 session for --as USER (dev password grant) or --token / S1AIP_TOKEN, else None."""
+    token = args.token or os.environ.get("S1AIP_TOKEN")
+    if args.as_user:
+        token = password_token(args.token_url, args.client_id, args.as_user, os.environ.get("S1AIP_PASSWORD"))
+    if not token:
+        return None
+    return ReadSession.open(S2Client(args.s2_url, token))
+
+
 def cmd_ask(args) -> int:
     question = args.question if args.question != "-" else sys.stdin.read()
     gw = Gateway(_backend(args), PromptStore(Path(args.prompts)), _log(args))
     try:
+        session = _session(args)
         ans = gw.ask(
             question,
             prompt_ref=args.prompt,
             model=args.model,
-            subject=Subject(args.user),
+            subject=None if session else Subject(args.user),
+            session=session,
             temperature=args.temperature,
             seed=args.seed,
+            num_ctx=args.num_ctx if session else None,
+            max_steps=args.max_steps,
         )
-    except (PromptError, ModelError, ValueError) as e:
+    except (PromptError, ModelError, S2Error, ValueError) as e:
         print(f"s1aip: {e}", file=sys.stderr)
         return 2
     t = ans.trace
@@ -48,11 +63,16 @@ def cmd_ask(args) -> int:
     elif ans.ok:
         print(ans.text)
     p, m = t["prompt"], t["model"]
+    who = t["subject"]["name"] + (" (verified by S2)" if t["subject"]["verified"] else " (unverified)")
     print(
-        f"\ntrace {t['trace_id']} seq {t['seq']} · prompt {p['id']}@{p['version']} "
+        f"\ntrace {t['trace_id']} seq {t['seq']} · {who} · prompt {p['id']}@{p['version']} "
         f"({p['sha256'][:12]}) · model {m['name']} ({m['digest'][:12]}) · {t['latency_ms']} ms",
         file=sys.stderr,
     )
+    if t["tool_calls"]:
+        for c in t["tool_calls"]:
+            print(f"  step {c['step']} {c['name']}({json.dumps(c['arguments'], ensure_ascii=False)}) -> {c['status']}, {c['records']} records", file=sys.stderr)
+        print(f"  records read: {len(t['records_read'])}", file=sys.stderr)
     if not ans.ok:
         print(f"s1aip: model call failed and was traced: {t['error']}", file=sys.stderr)
         return 1
@@ -113,14 +133,24 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--trace", default=os.environ.get("S1AIP_TRACE", DEFAULT_TRACE), help="trace log (JSONL)")
     p.add_argument("--prompts", default=os.environ.get("S1AIP_PROMPTS", "prompts"), help="prompt folder")
     p.add_argument("--ollama-url", default=os.environ.get("OLLAMA_HOST_URL", "http://127.0.0.1:11434"))
+    p.add_argument("--s2-url", default=os.environ.get("S1AIP_S2_URL", "http://localhost:8000"))
+    p.add_argument(
+        "--token-url",
+        default=os.environ.get("S1AIP_TOKEN_URL", "http://localhost:8080/realms/s2/protocol/openid-connect/token"),
+    )
+    p.add_argument("--client-id", default=os.environ.get("S1AIP_CLIENT_ID", "s2-cli"))
     sub = p.add_subparsers(dest="cmd", required=True)
 
     a = sub.add_parser("ask", help="ask a question; the call is traced")
     a.add_argument("question", help="the question, or - to read it from stdin")
-    a.add_argument("--prompt", default="fleet-qa", help="prompt id, or id@version")
+    a.add_argument("--prompt", default="fleet-qa", help="prompt id (latest version for this mode), or id@version")
+    a.add_argument("--as", dest="as_user", help="read S2 as this dev user (password grant; S1AIP_PASSWORD or <user>-dev)")
+    a.add_argument("--token", help="read S2 with this bearer token (or S1AIP_TOKEN)")
+    a.add_argument("--num-ctx", type=int, default=8192, help="model context window when reading S2")
+    a.add_argument("--max-steps", type=int, default=6, help="model calls per question, tools included")
     a.add_argument("--model", default=os.environ.get("S1AIP_MODEL", "llama3.1"))
     a.add_argument("--backend", choices=["ollama", "fake"], default="ollama")
-    a.add_argument("--user", default=os.environ.get("S1AIP_USER") or getpass.getuser())
+    a.add_argument("--user", default=os.environ.get("S1AIP_USER") or getpass.getuser(), help="name recorded when not reading S2 (unverified)")
     a.add_argument("--temperature", type=float, default=0.0)
     a.add_argument("--seed", type=int, default=0)
     a.add_argument("--json", action="store_true", help="print the whole trace record")

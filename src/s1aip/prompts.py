@@ -28,6 +28,8 @@ class Prompt:
     purpose: str
     text: str
     sha256: str
+    # What the prompt is written for: "" (no tools) or "s2-read" (S2 read tools).
+    needs: str = ""
 
     @property
     def ref(self) -> str:
@@ -75,7 +77,17 @@ def _parse(path: Path) -> Prompt:
         purpose=header["purpose"],
         text=text,
         sha256=hashlib.sha256(raw).hexdigest(),
+        needs=_needs(path, header.get("needs", "")),
     )
+
+
+NEEDS = ("", "s2-read")
+
+
+def _needs(path: Path, value: str) -> str:
+    if value not in NEEDS:
+        raise PromptError(f"{path}: needs {value!r} is not one of {', '.join(repr(n) for n in NEEDS if n)}")
+    return value
 
 
 class PromptStore:
@@ -99,6 +111,18 @@ class PromptStore:
         if not versions:
             raise PromptError(f"no prompt {pid!r} under {self.root}")
         return _parse(folder / f"v{versions[-1]}.md")
+
+    def latest(self, pid: str, needs: str) -> Prompt:
+        """The highest version of `pid` written for `needs`."""
+        if not _ID.match(pid):
+            raise PromptError(f"bad prompt id {pid!r}")
+        if not self.versions(pid):
+            raise PromptError(f"no prompt {pid!r} under {self.root}")
+        for v in reversed(self.versions(pid)):
+            p = _parse(self.root / pid / f"v{v}.md")
+            if p.needs == needs:
+                return p
+        raise PromptError(f"no version of prompt {pid!r} is written for {needs or 'no tools'!r}")
 
     def versions(self, pid: str) -> list[int]:
         folder = self.root / pid

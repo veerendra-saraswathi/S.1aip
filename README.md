@@ -58,7 +58,7 @@ Actions, approvals and audit that bind a human user.
 | | Delivers | Done when |
 |---|---|---|
 | A0 ✅ | Model gateway on a local model; trace of every call | A question and its answer are recorded with model and prompt version |
-| A1 | Read tools over S2 (fleet, builds, requirements) under the user's identity | An auditor's agent can't see what an auditor can't see |
+| A1 ✅ | Read tools over S2 (fleet, builds, requirements) under the user's identity | An auditor's agent can't see what an auditor can't see |
 | A2 | Proposal tool: an agent files an Action for approval | A draft inspection summary lands in Approvals with its evidence |
 | A3 | Eval suites and a release gate | A prompt change that drops a score is refused |
 | A4 | Delivery through S.1apo; offline model bundle | A model moves across an air gap and is verified |
@@ -86,7 +86,7 @@ to fetch on an air-gapped site) against Ollama, or a fake backend for tests.
 
 ```sh
 uv sync
-make test                       # 44 tests, no model needed
+make test                       # 78 tests, no model or S2 needed
 make demo                       # two questions to a local llama3.1, then verify the chain
 uv run s1aip ask "Is D-7 due an inspection?"
 uv run s1aip trace show last
@@ -97,3 +97,58 @@ On a 16 GB Mac (CPU only), llama3.1 takes about 25 s on the first call, while
 the model loads, and about 4–5 s after that. Given the shipped `fleet-qa@1`
 prompt, it names the records it would need rather than guessing. It also
 refuses a request to track a person.
+
+**A1 is built.** `s1aip ask --as <user>` (or `--token`) reads S2 with that
+person's own token:
+
+- **Verified identity.** The trace's subject comes from S2's `/v1/me` (name,
+  subject id, roles), not from anything the caller claims.
+- **Typed read tools, built from the ontology for each question:**
+  `describe_type`, `list_objects`, `get_object`, `follow_link`, `read_series`
+  (a summary of a time series), `triage_queues` and `triage_queue`. The model
+  also gets a short catalogue of the types, their keys and their links. Type,
+  link and property names are checked against the ontology before any call.
+- **Two checks on markings.** S2 filters every reply by the token. The gateway
+  then refuses any object or property the asker isn't cleared for, in case S2
+  ever returned one. That refusal goes into the trace as `leak_refused` and
+  never reaches the model.
+- **Everything is traced.** Every tool call goes into the trace with its step,
+  arguments, status, result hash and latency. Every record read goes in with
+  its type, key and version. llama3.1 sometimes writes a tool call as JSON
+  text instead of calling the tool; the gateway runs those too and marks them
+  `from_text`.
+- **Prompts declare what they are written for.** A header line such as
+  `needs: s2-read` says so. `fleet-qa@2` is for S2 reads and `fleet-qa@1` is
+  for runs without tools. A bare `fleet-qa` takes the latest version that
+  matches the run.
+
+```sh
+make a1-check     # live S2, no model: each user's tools see exactly what that user sees
+make demo-s2      # the same question as the operator and the auditor
+uv run s1aip ask --as auditor "What is the name and status of remote pilot PLT-DEMO-1?"
+```
+
+`make a1-check` on the dev stack, 2026-12-01:
+
+```
+viewer    clearances=-             pilots=1 names_in_tool_result=False name_marked_hidden=True
+operator  clearances=internal      pilots=1 names_in_tool_result=False name_marked_hidden=True
+auditor   clearances=internal,pii  pilots=1 names_in_tool_result=True name_marked_hidden=False
+ok: each agent saw exactly what its user may see; pii reached only the auditor's
+```
+
+**Limits found in live runs.** With llama3.1 (8B) on CPU, the permissions
+always held: the operator's agent never received a pilot's name. Answer
+quality is weak, though:
+
+- It reads one object and then stops, instead of following a link: it doesn't
+  get from a pilot to the pilot's certificate.
+- It sometimes says something is hidden when it isn't.
+- It once invented "valid indefinitely" for a certificate.
+
+A question takes 1–7 minutes on a loaded 16 GB Mac. Better answers need A3
+(eval suites that score this) and a model that handles tools better.
+
+Each trace keeps the question and the answer. An answer to the auditor can
+include personal data, so the trace log must be protected like the most
+sensitive data it holds.

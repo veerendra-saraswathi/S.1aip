@@ -107,3 +107,31 @@ def test_reply_without_content_is_an_error(ollama):
 def test_unreachable_server_is_a_model_error():
     with pytest.raises(ModelError, match="cannot reach"):
         OllamaBackend("http://127.0.0.1:9", timeout=2).list()
+
+
+def test_tools_are_sent_and_tool_calls_read(ollama):
+    Stub.chat_reply = {
+        "message": {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {"function": {"name": "get_object", "arguments": {"object_type": "RemotePilot", "key": "P"}}},
+                {"function": {"name": "triage_queues", "arguments": "{}"}},
+                {"function": {"name": "get_object", "arguments": "not json"}},
+            ],
+        },
+        "done_reason": "stop",
+    }
+    tools = [{"type": "function", "function": {"name": "get_object", "parameters": {"type": "object"}}}]
+    done = ollama.chat("llama3.1:latest", [], {}, tools=tools)
+    assert Stub.chats[-1]["tools"] == tools
+    assert done.text == "" and done.tool_calls == [
+        {"name": "get_object", "arguments": {"object_type": "RemotePilot", "key": "P"}},
+        {"name": "triage_queues", "arguments": {}},
+        {"name": "get_object", "arguments": {"_unparsed": "not json"}},
+    ]
+
+
+def test_no_tools_key_without_tools(ollama):
+    ollama.chat("llama3.1:latest", [], {})
+    assert "tools" not in Stub.chats[-1]
