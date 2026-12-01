@@ -50,3 +50,15 @@ def test_show_missing_trace(tmp_path, capsys):
 def test_prompts_lists_shipped(tmp_path, capsys):
     assert run(tmp_path, "prompts") == 0
     assert "fleet-qa@1" in capsys.readouterr().out
+
+
+def test_propose_needs_a_person(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("S1AIP_TOKEN", raising=False)
+    assert run(tmp_path, "ask", "--backend", "fake", "--propose", "q") == 2
+    assert "--propose needs a person" in capsys.readouterr().err
+
+
+def test_propose_with_a_raw_token_needs_the_exchange_secret(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("S1AIP_EXCHANGE_SECRET", raising=False)
+    assert run(tmp_path, "ask", "--backend", "fake", "--propose", "--token", "t", "q") == 2
+    assert "S1AIP_EXCHANGE_SECRET" in capsys.readouterr().err

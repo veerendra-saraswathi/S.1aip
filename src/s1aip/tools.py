@@ -353,12 +353,28 @@ def _check(schema: dict, args: dict) -> str:
             return f"Unknown argument {k!r}. Arguments: {', '.join(props) or 'none'}."
         p = props[k]
         t = p.get("type")
-        if t == "string" and not isinstance(v, str):
-            # Models often send numbers for keys; accept and normalise them.
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
-                args[k] = v = str(v)
-            else:
-                return f"{k!r} must be a string."
+        if t == "string":
+            if not isinstance(v, str):
+                # Models often send numbers for keys; accept and normalise them.
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    args[k] = v = str(v)
+                else:
+                    return f"{k!r} must be a string."
+            if len(v) < p.get("minLength", 0) or len(v) > p.get("maxLength", 10**9):
+                return f"{k!r} must be {p.get('minLength', 0)} to {p.get('maxLength', 'any')} characters."
+        if t == "array":
+            if isinstance(v, str):
+                args[k] = v = [v]  # a single item sent bare
+            if not isinstance(v, list):
+                return f"{k!r} must be a list."
+            if len(v) < p.get("minItems", 0) or len(v) > p.get("maxItems", 10**9):
+                return f"{k!r} must have {p.get('minItems', 0)} to {p.get('maxItems', 'any')} items."
+            item = p.get("items", {})
+            for x in v:
+                if item.get("type") == "string" and (
+                    not isinstance(x, str) or len(x) < item.get("minLength", 0) or len(x) > item.get("maxLength", 10**9)
+                ):
+                    return f"each item of {k!r} must be text of {item.get('minLength', 0)} to {item.get('maxLength', 'any')} characters."
         if t in ("integer", "number"):
             if isinstance(v, str):
                 try:

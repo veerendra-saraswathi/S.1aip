@@ -38,6 +38,26 @@ TYPES = [
         ],
     },
     {
+        "api_name": "InspectionMission",
+        "description": "An inspection.",
+        "status": "active",
+        "markings": [],
+        "properties": [
+            {"api_name": "missionId", "data_type": "STRING", "is_primary_key": True, "markings": []},
+            {"api_name": "name", "data_type": "STRING", "is_primary_key": False, "markings": []},
+        ],
+    },
+    {
+        "api_name": "WorkOrder",
+        "description": "Work to do.",
+        "status": "active",
+        "markings": [],
+        "properties": [
+            {"api_name": "workOrderId", "data_type": "STRING", "is_primary_key": True, "markings": []},
+            {"api_name": "title", "data_type": "STRING", "is_primary_key": False, "markings": []},
+        ],
+    },
+    {
         "api_name": "SecretThing",
         "description": "Internal only.",
         "status": "active",
@@ -49,6 +69,8 @@ TYPES = [
 LINKS = [
     {"api_name": "heldBy", "reverse_api_name": "pilotCertificates",
      "source_object_type": "PilotCertificate", "target_object_type": "RemotePilot"},
+    {"api_name": "raisedFrom", "reverse_api_name": "workOrders",
+     "source_object_type": "WorkOrder", "target_object_type": "InspectionMission"},
 ]
 
 OBJECTS = {
@@ -56,7 +78,14 @@ OBJECTS = {
     ("PilotCertificate", "CERT-1"): {"pilotCertificateId": "CERT-1", "validUntil": "2027-03-31"},
     ("CommercialDrone", "DRN-1"): {"droneId": "DRN-1"},
     ("SecretThing", "S-1"): {"id": "S-1"},
+    ("InspectionMission", "MIS-1"): {"missionId": "MIS-1", "name": "Substation survey"},
+    ("WorkOrder", "WO-1"): {"workOrderId": "WO-1", "title": "Hotspot on T2"},
 }
+
+ACTIONS = [
+    {"api_name": "fileInspectionSummary", "agent_access": "propose", "requires_approval": True},
+    {"api_name": "groundDrone", "agent_access": "none", "requires_approval": False},
+]
 
 USERS = {
     "operator": ("operator", "viewer", "marking:internal"),
@@ -68,11 +97,15 @@ USERS = {
 class FakeS2:
     api_url = "http://s2.test"
 
-    def __init__(self, user: str, leak: bool = False):
+    def __init__(self, user: str, leak: bool = False, agent: bool = False, actions=None, refuse: tuple | None = None):
         self.user = user
         self.roles = USERS[user]
         self.leak = leak  # misbehave: ignore markings, to test the gateway's own guard
+        self.agent = agent  # an exchanged token: actor agent, on behalf of `user`
+        self.actions = ACTIONS if actions is None else actions
+        self.refuse = refuse  # (status, message) to answer apply_action with
         self.calls: list[tuple] = []
+        self.applied: list[dict] = []
 
     def _clear(self) -> set[str]:
         return {r.removeprefix("marking:") for r in self.roles if r.startswith("marking:")}
@@ -93,7 +126,28 @@ class FakeS2:
         return {"object_type": name, "primary_key": key, "properties": props, "version": 3}
 
     def me(self) -> Identity:
-        return Identity(subject=f"uuid-{self.user}", username=self.user, roles=self.roles, actor_type="user", tenant_id="t")
+        return Identity(
+            subject=f"uuid-{self.user}",
+            username=self.user,
+            roles=self.roles,
+            actor_type="agent" if self.agent else "user",
+            tenant_id="t",
+            on_behalf_of=self.user if self.agent else None,
+        )
+
+    def action_types(self):
+        return self.actions
+
+    def apply_action(self, action, parameters, rationale, idempotency_key):
+        self.calls.append(("apply", action))
+        if self.refuse:
+            raise S2Error(*self.refuse)
+        for prior in self.applied:  # idempotent, like the engine
+            if prior["key"] == idempotency_key:
+                return prior["execution"]
+        ex = {"id": f"ex-{len(self.applied) + 1}", "status": "pending_approval", "actor_type": "agent" if self.agent else "user"}
+        self.applied.append({"key": idempotency_key, "action": action, "parameters": parameters, "rationale": rationale, "execution": ex})
+        return ex
 
     def object_types(self):
         return TYPES
@@ -118,6 +172,8 @@ class FakeS2:
         self.calls.append(("link", object_type, key, link))
         if (object_type, key, link) == ("RemotePilot", "PLT-1", "pilotCertificates"):
             return [self._out("PilotCertificate", "CERT-1")]
+        if (object_type, key, link) == ("InspectionMission", "MIS-1", "workOrders"):
+            return [self._out("WorkOrder", "WO-1")]
         raise S2Error(404, f"{object_type} has no link '{link}'")
 
     def timeseries(self, object_type, key, prop, start=None, limit=1000):

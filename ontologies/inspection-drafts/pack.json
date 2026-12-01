@@ -1,0 +1,90 @@
+{
+  "name": "inspection-drafts",
+  "version": "0.1.0",
+  "description": "Inspection summaries drafted by S.1aip from records the asker could read, filed only through a second person's approval.",
+  "requires": ["core-fleet"],
+  "object_types": [
+    {
+      "api_name": "InspectionSummary",
+      "display_name": "Inspection summary",
+      "description": "A written summary of an inspection mission, drafted by an AI assistant from records the asker could read, and accepted by a second person.",
+      "properties": [
+        {"api_name": "summaryId", "display_name": "Summary ID", "data_type": "string", "is_primary_key": true},
+        {"api_name": "title", "display_name": "Title", "data_type": "string", "is_title": true, "is_required": true},
+        {"api_name": "summary", "display_name": "Summary", "data_type": "string", "is_required": true},
+        {"api_name": "findings", "display_name": "Findings", "data_type": "string", "is_array": true},
+        {
+          "api_name": "evidence",
+          "display_name": "Evidence",
+          "description": "The records the draft rests on, as Type/key@version. The drafting gateway checked that each was read.",
+          "data_type": "string",
+          "is_array": true,
+          "is_required": true
+        },
+        {"api_name": "draftTraceId", "display_name": "Drafting trace", "description": "S.1aip trace id: the question, model, prompt, tool calls and records read.", "data_type": "string", "is_required": true},
+        {"api_name": "draftModel", "display_name": "Model", "description": "Model name and digest that drafted it.", "data_type": "string", "is_required": true},
+        {"api_name": "draftPrompt", "display_name": "Prompt", "description": "Prompt id@version and SHA-256.", "data_type": "string", "is_required": true}
+      ]
+    }
+  ],
+  "link_types": [
+    {
+      "api_name": "summarises",
+      "display_name": "summarises",
+      "reverse_api_name": "summaries",
+      "reverse_display_name": "summaries",
+      "source_object_type": "InspectionSummary",
+      "target_object_type": "InspectionMission",
+      "cardinality": "many_to_one"
+    }
+  ],
+  "action_types": [
+    {
+      "api_name": "fileInspectionSummary",
+      "display_name": "File inspection summary",
+      "description": "Put an AI-drafted inspection summary on the record. A second person reads it and its evidence, then approves or rejects it.",
+      "target_object_type": "InspectionSummary",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["draftId", "missionId", "title", "summary", "evidence", "draftTraceId", "draftModel", "draftPrompt"],
+        "properties": {
+          "draftId": {"type": "string", "minLength": 1},
+          "missionId": {"type": "string", "minLength": 1},
+          "title": {"type": "string", "minLength": 5, "maxLength": 200},
+          "summary": {"type": "string", "minLength": 20, "maxLength": 4000},
+          "findings": {"type": "array", "maxItems": 20, "items": {"type": "string", "minLength": 3, "maxLength": 500}},
+          "evidence": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string", "minLength": 3}},
+          "draftTraceId": {"type": "string", "minLength": 1},
+          "draftModel": {"type": "string", "minLength": 1},
+          "draftPrompt": {"type": "string", "minLength": 1}
+        }
+      },
+      "edits": [
+        {
+          "op": "create_object",
+          "object_type": "InspectionSummary",
+          "target": "{{ params.draftId }}",
+          "assign": {
+            "title": "{{ params.title }}",
+            "summary": "{{ params.summary }}",
+            "findings": "{{ params.findings }}",
+            "evidence": "{{ params.evidence }}",
+            "draftTraceId": "{{ params.draftTraceId }}",
+            "draftModel": "{{ params.draftModel }}",
+            "draftPrompt": "{{ params.draftPrompt }}"
+          }
+        },
+        {
+          "op": "create_link",
+          "object_type": "InspectionSummary",
+          "target": "{{ params.draftId }}",
+          "link_type": "summarises",
+          "link_target": "{{ params.missionId }}"
+        }
+      ],
+      "requires_approval": true,
+      "agent_access": "propose"
+    }
+  ]
+}

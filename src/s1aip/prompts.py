@@ -28,7 +28,8 @@ class Prompt:
     purpose: str
     text: str
     sha256: str
-    # What the prompt is written for: "" (no tools) or "s2-read" (S2 read tools).
+    # What the prompt is written for: "" (no tools), "s2-read" (S2 read tools)
+    # or "s2-propose" (read tools plus filing a draft for approval).
     needs: str = ""
 
     @property
@@ -81,7 +82,7 @@ def _parse(path: Path) -> Prompt:
     )
 
 
-NEEDS = ("", "s2-read")
+NEEDS = ("", "s2-read", "s2-propose")
 
 
 def _needs(path: Path, value: str) -> str:

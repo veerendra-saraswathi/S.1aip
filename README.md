@@ -59,7 +59,7 @@ Actions, approvals and audit that bind a human user.
 |---|---|---|
 | A0 ✅ | Model gateway on a local model; trace of every call | A question and its answer are recorded with model and prompt version |
 | A1 ✅ | Read tools over S2 (fleet, builds, requirements) under the user's identity | An auditor's agent can't see what an auditor can't see |
-| A2 | Proposal tool: an agent files an Action for approval | A draft inspection summary lands in Approvals with its evidence |
+| A2 ✅ | Proposal tool: an agent files an Action for approval | A draft inspection summary lands in Approvals with its evidence |
 | A3 | Eval suites and a release gate | A prompt change that drops a score is refused |
 | A4 | Delivery through S.1apo; offline model bundle | A model moves across an air gap and is verified |
 
@@ -86,7 +86,7 @@ to fetch on an air-gapped site) against Ollama, or a fake backend for tests.
 
 ```sh
 uv sync
-make test                       # 78 tests, no model or S2 needed
+make test                       # 100 tests, no model or S2 needed
 make demo                       # two questions to a local qwen2.5:7b, then verify the chain
 uv run s1aip ask "Is D-7 due an inspection?"
 uv run s1aip trace show last
@@ -157,3 +157,69 @@ any model or prompt is trusted.
 Each trace keeps the question and the answer. An answer to the auditor can
 include personal data, so the trace log must be protected like the most
 sensitive data it holds.
+
+**A2 is built.** With `--propose`, the assistant can draft an inspection
+summary and file it for a second person's approval.
+
+- **It files as an agent, on behalf of whoever asked.** S.1aip exchanges the
+  asker's token through S2's `s1aip` client
+  ([S2 ADR 0016](https://github.com/veerendra-saraswathi/S2/blob/main/docs/architecture/adr/0016-agents-on-behalf-of-the-asker.md)).
+  The new token keeps the same person and roles, marked
+  `s2_actor_type=agent`, `s2_on_behalf_of=<asker>`. Before using the token,
+  S.1aip checks that S2 sees exactly that. S2 then applies its existing rules:
+  - an agent may only propose
+  - every proposal needs a rationale
+  - the asker can't approve their own assistant's draft
+- **The pack `ontologies/inspection-drafts`** adds an `InspectionSummary`
+  object type, its link `summarises` to `InspectionMission`, and the action
+  `fileInspectionSummary`. The action is propose-only and needs approval.
+- **The model writes only the words**: the title, summary, findings, and which
+  records it relied on. The gateway decides everything else:
+  - the mission and every piece of evidence must be records read in this
+    conversation, pinned to the version read (`WorkOrder/WO-1@v3`)
+  - the draft's key, trace id, model and prompt are filled in by the gateway;
+    if the model tries to set them, the proposal is refused
+  - the rationale the approver reads is written by the gateway
+  - one proposal per question; the trace id is the idempotency key, so a
+    retry files nothing new
+  - the trace records each proposal: execution id, status, evidence and a
+    hash of its parameters
+- **Prompts:** `inspection-summary@1` is written for this mode
+  (`needs: s2-propose`).
+- **qwen2.5's own tool-call markup:** when qwen2.5 writes `<tool_call>` into
+  its text, the gateway runs it as a real call. On the last step the model is
+  told to answer, and any tool markup left in a final answer is cut out.
+
+```sh
+cd ~/S2 && make dev-s1aip-client      # once per S2 stack
+make s2-setup                          # once: apply the pack, seed MIS-DEMO-1
+make demo-propose                      # the operator's assistant drafts and files
+```
+
+**Live run on the dev stack, 2026-12-02** (qwen2.5:7b on CPU, about 5 minutes
+under load):
+
+```
+step 1 get_object(InspectionMission MIS-DEMO-1) -> ok
+step 2 follow_link(assignedDrones) -> ok, 1      step 3 follow_link(workOrders) -> ok, 1
+step 4 follow_link(missionFlights) -> ok, 0      step 5 follow_link(workOrders) -> ok, 1
+step 6 propose_inspection_summary(...) -> ok
+proposal fileInspectionSummary SUM-6aff907f-… -> pending_approval (agent on behalf of operator)
+  evidence: InspectionMission/MIS-DEMO-1@v1, WorkOrder/WO-DEMO-1@v1
+```
+
+What happened next in S2:
+
+- The draft appeared in the Approvals queue, marked as the agent's work on
+  behalf of `operator`, with the gateway's rationale.
+- The operator tried to approve it: refused, HTTP 403.
+- `approver` approved it: `InspectionSummary SUM-6aff907f-…` now exists,
+  linked to `MIS-DEMO-1`, carrying its trace id, model and prompt.
+
+The draft got the hotspot right: 18 °C on T2's B-phase bushing, at 62% load.
+It also made two claims the records don't support:
+
+- "completed on November 28": the records hold only the planned start;
+- "focused on transformers and other critical components": an embellishment.
+
+Catching that is the approver's job today, and A3's job to measure.

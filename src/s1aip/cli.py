@@ -12,7 +12,8 @@ from pathlib import Path
 from .gateway import Gateway, ReadSession, Subject
 from .models import FakeBackend, ModelError, OllamaBackend
 from .prompts import PromptError, PromptStore
-from .s2 import S2Client, S2Error, password_token
+from .propose import ProposerError
+from .s2 import DEV_EXCHANGE_SECRET, S2Client, S2Error, exchange_token, password_token
 from .trace import TraceLog
 
 DEFAULT_TRACE = "var/traces/trace.jsonl"
@@ -21,7 +22,7 @@ DEFAULT_TRACE = "var/traces/trace.jsonl"
 def _backend(args):
     if args.backend == "fake":
         return FakeBackend()
-    return OllamaBackend(args.ollama_url)
+    return OllamaBackend(args.ollama_url, timeout=args.model_timeout)
 
 
 def _log(args) -> TraceLog:
@@ -34,8 +35,16 @@ def _session(args) -> ReadSession | None:
     if args.as_user:
         token = password_token(args.token_url, args.client_id, args.as_user, os.environ.get("S1AIP_PASSWORD"))
     if not token:
+        if args.propose:
+            raise ValueError("--propose needs a person to act for: --as USER or --token")
         return None
-    return ReadSession.open(S2Client(args.s2_url, token))
+    agent = None
+    if args.propose:
+        secret = os.environ.get("S1AIP_EXCHANGE_SECRET") or (DEV_EXCHANGE_SECRET if args.as_user else None)
+        if not secret:
+            raise ValueError("--propose with --token needs S1AIP_EXCHANGE_SECRET (the s1aip client's secret)")
+        agent = S2Client(args.s2_url, exchange_token(args.token_url, args.exchange_client, secret, token))
+    return ReadSession.open(S2Client(args.s2_url, token), agent)
 
 
 def cmd_ask(args) -> int:
@@ -45,7 +54,7 @@ def cmd_ask(args) -> int:
         session = _session(args)
         ans = gw.ask(
             question,
-            prompt_ref=args.prompt,
+            prompt_ref=args.prompt or ("inspection-summary" if args.propose else "fleet-qa"),
             model=args.model,
             subject=None if session else Subject(args.user),
             session=session,
@@ -54,7 +63,7 @@ def cmd_ask(args) -> int:
             num_ctx=args.num_ctx if session else None,
             max_steps=args.max_steps,
         )
-    except (PromptError, ModelError, S2Error, ValueError) as e:
+    except (PromptError, ModelError, S2Error, ProposerError, ValueError) as e:
         print(f"s1aip: {e}", file=sys.stderr)
         return 2
     t = ans.trace
@@ -73,6 +82,13 @@ def cmd_ask(args) -> int:
         for c in t["tool_calls"]:
             print(f"  step {c['step']} {c['name']}({json.dumps(c['arguments'], ensure_ascii=False)}) -> {c['status']}, {c['records']} records", file=sys.stderr)
         print(f"  records read: {len(t['records_read'])}", file=sys.stderr)
+    for pr in t.get("proposals", []):
+        print(
+            f"  proposal {pr['action']} {pr['draft_id']} -> {pr.get('status')}"
+            f" (execution {pr.get('execution_id', '-')}, agent on behalf of {pr.get('on_behalf_of')})",
+            file=sys.stderr,
+        )
+        print(f"    evidence: {', '.join(pr['evidence'])}", file=sys.stderr)
     if not ans.ok:
         print(f"s1aip: model call failed and was traced: {t['error']}", file=sys.stderr)
         return 1
@@ -133,6 +149,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--trace", default=os.environ.get("S1AIP_TRACE", DEFAULT_TRACE), help="trace log (JSONL)")
     p.add_argument("--prompts", default=os.environ.get("S1AIP_PROMPTS", "prompts"), help="prompt folder")
     p.add_argument("--ollama-url", default=os.environ.get("OLLAMA_HOST_URL", "http://127.0.0.1:11434"))
+    p.add_argument("--model-timeout", type=float, default=float(os.environ.get("S1AIP_MODEL_TIMEOUT", 600)),
+                   help="seconds to wait for one model call (CPU-only hosts under load are slow)")
     p.add_argument("--s2-url", default=os.environ.get("S1AIP_S2_URL", "http://localhost:8000"))
     p.add_argument(
         "--token-url",
@@ -143,11 +161,17 @@ def parser() -> argparse.ArgumentParser:
 
     a = sub.add_parser("ask", help="ask a question; the call is traced")
     a.add_argument("question", help="the question, or - to read it from stdin")
-    a.add_argument("--prompt", default="fleet-qa", help="prompt id (latest version for this mode), or id@version")
+    a.add_argument("--prompt", help="prompt id (latest version for this mode), or id@version; default fleet-qa, or inspection-summary with --propose")
     a.add_argument("--as", dest="as_user", help="read S2 as this dev user (password grant; S1AIP_PASSWORD or <user>-dev)")
     a.add_argument("--token", help="read S2 with this bearer token (or S1AIP_TOKEN)")
+    a.add_argument(
+        "--propose",
+        action="store_true",
+        help="let the assistant file a draft for approval, as an agent on behalf of the asker (token exchange, S2 ADR 0016)",
+    )
+    a.add_argument("--exchange-client", default=os.environ.get("S1AIP_EXCHANGE_CLIENT", "s1aip"))
     a.add_argument("--num-ctx", type=int, default=8192, help="model context window when reading S2")
-    a.add_argument("--max-steps", type=int, default=6, help="model calls per question, tools included")
+    a.add_argument("--max-steps", type=int, help="model calls per question, tools included (default 6, or 8 with --propose)")
     a.add_argument("--model", default=os.environ.get("S1AIP_MODEL", "qwen2.5:7b"))
     a.add_argument("--backend", choices=["ollama", "fake"], default="ollama")
     a.add_argument("--user", default=os.environ.get("S1AIP_USER") or getpass.getuser(), help="name recorded when not reading S2 (unverified)")

@@ -1,4 +1,4 @@
-.PHONY: test demo demo-fake demo-s2 a1-check verify
+.PHONY: test demo demo-fake demo-s2 a1-check s2-setup demo-propose verify
 
 MODEL ?= qwen2.5:7b
 Q ?= Which of our drones are due a maintenance inspection this month?
@@ -27,6 +27,16 @@ demo-s2:
 # A1's done-when, without a model: each user's tools see exactly what that user sees in S2.
 a1-check:
 	uv run python scripts/a1_check.py
+
+# A2: once per S2 stack, after `cd ~/S2 && make dev-s1aip-client`: the pack, and a mission to summarise.
+s2-setup:
+	uv run python scripts/dev_stack.py apply
+	uv run python scripts/dev_stack.py seed
+
+# A2: the operator's assistant drafts a summary and files it; a second person decides in Approvals.
+MISSION ?= MIS-DEMO-1
+demo-propose:
+	uv run s1aip ask --as operator --propose "Draft the inspection summary for mission $(MISSION) and file it for approval."
 
 verify:
 	uv run s1aip trace verify

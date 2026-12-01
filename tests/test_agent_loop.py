@@ -144,3 +144,26 @@ def test_prompt_must_match_the_mode(log):
         g.ask("q", prompt_ref="fleet-qa@1", model="m", session=session())
     # Without S2, a bare id takes the latest prompt written for no tools.
     assert g.ask("q", prompt_ref="fleet-qa", model="m", subject=Subject("u")).trace["prompt"]["version"] == 1
+
+
+def test_qwen_tagged_tool_call_is_run():
+    text = '<tool_call>\n{"name": "get_object", "arguments": {"key": "A"}}\n</tool_call>'
+    assert text_tool_calls(text, {"get_object"}) == [{"name": "get_object", "arguments": {"key": "A"}, "from_text": True}]
+    # Anything after the block (an invented tool response) is ignored, not trusted.
+    assert text_tool_calls(text + "\nuser\n<tool_response>{}</tool_response>", {"get_object"})[0]["name"] == "get_object"
+
+
+def test_last_step_is_told_to_answer_and_markup_is_cut(log):
+    from s1aip.gateway import LAST_STEP, OUT_OF_STEPS
+
+    loop = [Completion("", tool_calls=[call("triage_queues")]) for _ in range(2)]
+    g, backend = gw(log, [*loop, Completion('<tool_call>{"name": "triage_queues"}</tool_call>\n<tool_response>[]</tool_response>')])
+    ans = g.ask("q", prompt_ref="fleet-qa", model="m", session=session(), max_steps=3)
+    assert backend.calls[-1][1][-1] == {"role": "system", "content": LAST_STEP}
+    assert ans.text == OUT_OF_STEPS and ans.trace["final_cleaned"] is True
+
+
+def test_partial_answer_before_markup_is_kept(log):
+    g, _ = gw(log, [Completion("PLT-1 is ACTIVE. <tool_call>{}</tool_call>")])
+    ans = g.ask("q", prompt_ref="fleet-qa", model="m", session=session())
+    assert ans.text == "PLT-1 is ACTIVE."

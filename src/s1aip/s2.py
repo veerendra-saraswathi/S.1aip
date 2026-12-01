@@ -33,6 +33,7 @@ class Identity:
     roles: tuple[str, ...]
     actor_type: str
     tenant_id: str
+    on_behalf_of: str | None = None
 
     @property
     def clearances(self) -> list[str]:
@@ -74,6 +75,34 @@ def password_token(token_url: str, client_id: str, user: str, password: str | No
     return reply["access_token"]
 
 
+EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"
+ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token"
+DEV_EXCHANGE_SECRET = "s1aip-dev-secret"  # S2's dev realm only (ADR 0016)
+
+
+def exchange_token(token_url: str, client_id: str, client_secret: str, subject_token: str, audience: str = "s2-api") -> str:
+    """Trade a person's token for an agent token on their behalf (RFC 8693, S2 ADR 0016).
+
+    The new token keeps the person's subject and roles, and says
+    s2_actor_type=agent, s2_on_behalf_of=<that person>. S2 then lets it only propose.
+    """
+    form = urllib.parse.urlencode(
+        {
+            "grant_type": EXCHANGE_GRANT,
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "subject_token": subject_token,
+            "subject_token_type": ACCESS_TOKEN_TYPE,
+            "requested_token_type": ACCESS_TOKEN_TYPE,
+            "audience": audience,
+        }
+    ).encode()
+    reply = _http(
+        "POST", token_url, data=form, headers={"Content-Type": "application/x-www-form-urlencoded"}, timeout=10
+    )
+    return reply["access_token"]
+
+
 class S2Client:
     def __init__(self, api_url: str, token: str, timeout: float = 30):
         self.api_url = api_url.rstrip("/")
@@ -97,6 +126,7 @@ class S2Client:
             roles=tuple(m.get("roles", [])),
             actor_type=m.get("actor_type", ""),
             tenant_id=str(m.get("tenant_id", "")),
+            on_behalf_of=m.get("on_behalf_of"),
         )
 
     def object_types(self) -> list[dict]:
@@ -118,6 +148,22 @@ class S2Client:
         return self._get(
             f"/v1/objects/{self._seg(object_type)}/{self._seg(key)}/timeseries/{self._seg(prop)}",
             {"start": start, "limit": limit},
+        )
+
+    def action_types(self) -> list[dict]:
+        return self._get("/v1/ontology/action-types")
+
+    def apply_action(self, action: str, parameters: dict, rationale: str, idempotency_key: str) -> dict:
+        return _http(
+            "POST",
+            f"{self.api_url}/v1/actions/{self._seg(action)}/apply",
+            headers={
+                "Authorization": f"Bearer {self._token}",
+                "Content-Type": "application/json",
+                "Idempotency-Key": idempotency_key,
+            },
+            data=json.dumps({"parameters": parameters, "rationale": rationale}).encode(),
+            timeout=self.timeout,
         )
 
     def triage_queues(self) -> list[dict]:
