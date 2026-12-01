@@ -1,4 +1,4 @@
-.PHONY: test demo demo-fake demo-s2 a1-check s2-setup demo-propose eval gate accept verify
+.PHONY: test demo demo-fake demo-s2 a1-check s2-setup demo-propose eval gate accept release verify
 
 MODEL ?= qwen2.5:7b
 Q ?= Which of our drones are due a maintenance inspection this month?
@@ -49,6 +49,23 @@ gate:
 # Move the baseline to the candidates, only if the gate passes. Commit evals/ afterwards.
 accept:
 	uv run s1aip eval accept
+
+# A4: a gated release as a signed S.1apo bundle, in dist/release-$(VERSION)/.
+# Needs ~/S.1apo built (make build there) and its key, the dev key by default. It deletes
+# nothing: if dist/release-$(VERSION) exists, remove it yourself to release that version again.
+S1APO ?= $(HOME)/S.1apo/bin/s1apo
+KEY ?= $(HOME)/S.1apo/keys/dev-cosign
+VERSION ?= 0.4.0
+OUT = dist/release-$(VERSION)
+release:
+	uv build --wheel -q -o $(OUT)/wheel
+	uv run s1aip release stage --out $(OUT)/stage --wheel $(OUT)/wheel/s1aip-$(VERSION)-py3-none-any.whl
+	$(S1APO) bundle -name s1aip -version $(VERSION) -repo https://github.com/veerendra-saraswathi/S.1aip \
+		-commit $$(git rev-parse HEAD) $$(git diff --quiet HEAD || echo -dirty -allow-dirty) \
+		-out $(OUT)/bundle $$(cat $(OUT)/stage.bundle-args)
+	$(if $(findstring dev-cosign,$(KEY)),COSIGN_PASSWORD= )cosign sign-blob --yes --key $(KEY).key --signing-config $(HOME)/S.1apo/config/offline-signing.json \
+		--bundle $(OUT)/bundle/manifest.sigstore.json $(OUT)/bundle/manifest.json
+	$(S1APO) verify -key $(KEY).pub $(OUT)/bundle
 
 verify:
 	uv run s1aip trace verify

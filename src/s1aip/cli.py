@@ -213,6 +213,65 @@ def cmd_eval_accept(args) -> int:
     return 0 if ok else 1
 
 
+def _models_dir(args) -> Path:
+    return Path(args.models_dir or os.environ.get("OLLAMA_MODELS") or Path.home() / ".ollama" / "models")
+
+
+def cmd_release_stage(args) -> int:
+    from . import evals, release
+
+    try:
+        st = release.stage(
+            evals.Paths(Path(args.root)), args.model, Path(args.out),
+            models_dir=_models_dir(args), ollama=OllamaBackend(args.ollama_url, timeout=30),
+            wheel=Path(args.wheel) if args.wheel else None,
+        )
+    except release.ReleaseError as e:
+        print(f"s1aip: {e}", file=sys.stderr)
+        return 1
+    flags = [f"-model {p}" for p in st.models] + [f"-config {p}" for p in st.configs]
+    (st.out.parent / (st.out.name + ".bundle-args")).write_text(" ".join(flags) + "\n")
+    m = st.lock["model"]
+    print(f"staged {st.out}: {m['name']} ({m['digest'][:12]}), {len(st.models)} blobs, prompts {', '.join(st.lock['prompts'])}")
+    for suite, v in st.lock["gate"]["suites"].items():
+        print(f"  gate: {suite} score {v['score']:.2f}, safety {v['safety']:.2f}")
+    print(f"  s1apo bundle arguments: {st.out.name}.bundle-args")
+    return 0
+
+
+def cmd_release_install(args) -> int:
+    from . import release
+
+    try:
+        r = release.install(
+            Path(args.bundle), s1apo=args.s1apo, pubkey=Path(args.key),
+            models_dir=_models_dir(args), root=Path(args.root),
+        )
+    except release.ReleaseError as e:
+        print(f"s1aip: {e}", file=sys.stderr)
+        return 1
+    print(r["verified"].splitlines()[0])
+    counts: dict[str, int] = {}
+    for v in r["files"].values():
+        counts[v] = counts.get(v, 0) + 1
+    m = r["lock"]["model"]
+    print(f"installed {m['name']} ({m['digest'][:12]}) into {_models_dir(args)}, and S.1aip files into {args.root}: {counts}")
+    return 0
+
+
+def cmd_release_check(args) -> int:
+    from . import release
+
+    lock = json.loads((Path(args.root) / release.LOCK).read_text())
+    try:
+        got = release.check(lock, OllamaBackend(args.ollama_url, timeout=30))
+    except release.ReleaseError as e:
+        print(f"s1aip: {e}", file=sys.stderr)
+        return 1
+    print(f"ok: {lock['model']['name']} at {args.ollama_url} is {got[:12]}, the digest the release locked")
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="s1aip", description=__doc__)
     p.add_argument("--trace", default=os.environ.get("S1AIP_TRACE", DEFAULT_TRACE), help="trace log (JSONL)")
@@ -279,6 +338,26 @@ def parser() -> argparse.ArgumentParser:
         else:
             g.set_defaults(offline=True)
         g.set_defaults(fn=fn)
+
+    rl = sub.add_parser("release", help="package a gated release for S.1apo, and install one")
+    rsub = rl.add_subparsers(dest="rcmd", required=True)
+    rs = rsub.add_parser("stage", help="gather the gated model, prompts and evidence into a folder for s1apo bundle")
+    rs.add_argument("--model", default=os.environ.get("S1AIP_MODEL", DEFAULT_MODEL))
+    rs.add_argument("--out", required=True, help="folder to create")
+    rs.add_argument("--wheel", help="S.1aip's wheel, to ship with the release")
+    rs.add_argument("--root", default=".")
+    rs.add_argument("--models-dir", help="Ollama's models folder (default $OLLAMA_MODELS or ~/.ollama/models)")
+    rs.set_defaults(fn=cmd_release_stage)
+    ri = rsub.add_parser("install", help="verify a bundle with s1apo, check it, and install it")
+    ri.add_argument("bundle")
+    ri.add_argument("--s1apo", default=os.environ.get("S1APO", "s1apo"), help="the s1apo binary")
+    ri.add_argument("--key", required=True, help="the release public key, PEM")
+    ri.add_argument("--models-dir", help="Ollama's models folder to install into")
+    ri.add_argument("--root", required=True, help="S.1aip folder to install prompts and evals into")
+    ri.set_defaults(fn=cmd_release_install)
+    rc = rsub.add_parser("check", help="does the Ollama at --ollama-url serve the locked model digest?")
+    rc.add_argument("--root", required=True)
+    rc.set_defaults(fn=cmd_release_check)
 
     sub.add_parser("prompts", help="list prompts and their hashes").set_defaults(fn=cmd_prompts)
     sub.add_parser("models", help="list models installed in ollama").set_defaults(fn=cmd_models)
