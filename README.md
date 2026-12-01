@@ -57,7 +57,7 @@ Actions, approvals and audit that bind a human user.
 
 | | Delivers | Done when |
 |---|---|---|
-| A0 | Model gateway on a local model; trace of every call | A question and its answer are recorded with model and prompt version |
+| A0 ✅ | Model gateway on a local model; trace of every call | A question and its answer are recorded with model and prompt version |
 | A1 | Read tools over S2 (fleet, builds, requirements) under the user's identity | An auditor's agent can't see what an auditor can't see |
 | A2 | Proposal tool: an agent files an Action for approval | A draft inspection summary lands in Approvals with its evidence |
 | A3 | Eval suites and a release gate | A prompt change that drops a score is refused |
@@ -65,4 +65,35 @@ Actions, approvals and audit that bind a human user.
 
 ## Status
 
-Nothing is built yet. S.1apo's D0 comes first.
+**A0 is built.** The gateway runs on the Python standard library alone (nothing
+to fetch on an air-gapped site) against Ollama, or a fake backend for tests.
+
+- **Prompts are versioned files**: `prompts/<id>/v<N>.md`, with a header that
+  repeats the id and version. `fleet-qa@1` pins a version and `fleet-qa` takes
+  the latest one.
+- **Every call is traced**, including failed calls. One line in
+  `var/traces/trace.jsonl` records:
+  - who asked (`verified: false` until A1 takes identity from a token)
+  - the prompt's id, version and SHA-256
+  - the model's name and Ollama digest
+  - options such as temperature and seed
+  - the question and the hash of the exact messages sent
+  - the answer, token counts and latency
+  - `tool_calls` and `records_read`, which stay empty until A1
+- **The log is hash-chained.** `s1aip trace verify` names the first line that
+  was edited, dropped or reordered. `s1aip trace head` prints a hash that can
+  be anchored elsewhere.
+
+```sh
+uv sync
+make test                       # 44 tests, no model needed
+make demo                       # two questions to a local llama3.1, then verify the chain
+uv run s1aip ask "Is D-7 due an inspection?"
+uv run s1aip trace show last
+uv run s1aip trace verify
+```
+
+On a 16 GB Mac (CPU only), llama3.1 takes about 25 s on the first call, while
+the model loads, and about 4–5 s after that. Given the shipped `fleet-qa@1`
+prompt, it names the records it would need rather than guessing. It also
+refuses a request to track a person.

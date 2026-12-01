@@ -1,0 +1,23 @@
+[project]
+name = "s1aip"
+version = "0.1.0"
+description = "Governed AI layer for Samanvaya: local models, versioned prompts, a traced answer for every call"
+requires-python = ">=3.13"
+# A0 runs on the standard library alone: nothing to fetch on an air-gapped site.
+dependencies = []
+
+[project.scripts]
+s1aip = "s1aip.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/s1aip"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
