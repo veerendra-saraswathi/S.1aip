@@ -114,3 +114,9 @@ def test_numbers_are_normalised():
 def test_long_results_are_truncated_for_the_model():
     text = ToolResult("ok", "x" * (RESULT_LIMIT * 2)).for_model()
     assert len(text) < RESULT_LIMIT + 100 and "truncated" in text
+
+
+def test_unknown_triage_queue_names_the_real_ones():
+    reg, s2 = registry("operator")
+    r = reg.call(s2, "triage_queue", {"rule": "low_battery"})
+    assert r.status == "not_found" and "Queues you can read: lowBattery" in r.content

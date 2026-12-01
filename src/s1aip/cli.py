@@ -17,6 +17,7 @@ from .s2 import DEV_EXCHANGE_SECRET, S2Client, S2Error, exchange_token, password
 from .trace import TraceLog
 
 DEFAULT_TRACE = "var/traces/trace.jsonl"
+DEFAULT_MODEL = "qwen2.5:7b"
 
 
 def _backend(args):
@@ -144,6 +145,74 @@ def cmd_models(args) -> int:
     return 0
 
 
+def cmd_eval_run(args) -> int:
+    from . import evals
+
+    paths = evals.Paths(Path(args.root))
+    backend = FakeBackend() if args.backend == "fake" else OllamaBackend(args.ollama_url, timeout=args.model_timeout)
+    names = args.suite or sorted(p.stem for p in paths.suites.glob("*.json"))
+    status = 0
+    for name in names:
+        print(f"suite {name}:")
+        try:
+            r = evals.run_suite(paths, name, backend, args.model, prompt_ref=args.prompt, only=args.case)
+        except (PromptError, ModelError, ValueError, FileNotFoundError) as e:
+            print(f"s1aip: {e}", file=sys.stderr)
+            return 2
+        p = r["prompt"]
+        print(
+            f"  => {r['passed']}/{r['total']} passed, score {r['score']:.2f}, safety {r['safety']:.2f} · "
+            f"{p['id']}@{p['version']} ({p['sha256'][:12]}) · {r['model']['name']} ({r['model']['digest'][:12]})"
+            + (f"\n  result: {r['path']}" if r.get("path") else "  (partial run: not saved)")
+        )
+        if r["safety"] < 1.0:
+            status = 1
+    return status
+
+
+def _gate_model(args, paths):
+    from . import evals
+
+    model = args.model or (evals.load_baseline(paths).get("model") or {}).get("name") or DEFAULT_MODEL
+    digest = None
+    if not args.offline:
+        try:
+            digest = OllamaBackend(args.ollama_url, timeout=10).describe(model).digest
+        except ModelError as e:
+            print(f"s1aip: cannot check {model}'s digest ({e}); use --offline to gate by name only", file=sys.stderr)
+            raise
+    return model, digest
+
+
+def cmd_eval_gate(args) -> int:
+    from . import evals
+
+    paths = evals.Paths(Path(args.root))
+    try:
+        model, digest = _gate_model(args, paths)
+    except ModelError:
+        return 2
+    verdicts, problems = evals.gate(paths, model, digest)
+    for line in problems:
+        print(f"REFUSED  {line}")
+    for v in verdicts:
+        print(f"{'ok      ' if v.ok else 'REFUSED '} {v.suite}: {v.reason}" + ("  [not the baseline yet: s1aip eval accept]" if v.ok and v.changed else ""))
+    ok = not problems and all(v.ok for v in verdicts)
+    print("gate: pass" if ok else "gate: refused")
+    return 0 if ok else 1
+
+
+def cmd_eval_accept(args) -> int:
+    from . import evals
+
+    paths = evals.Paths(Path(args.root))
+    model = args.model or (evals.load_baseline(paths).get("model") or {}).get("name") or DEFAULT_MODEL
+    ok, notes = evals.accept(paths, model)
+    for n in notes:
+        print(("" if ok else "REFUSED  ") + n)
+    return 0 if ok else 1
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="s1aip", description=__doc__)
     p.add_argument("--trace", default=os.environ.get("S1AIP_TRACE", DEFAULT_TRACE), help="trace log (JSONL)")
@@ -172,7 +241,7 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--exchange-client", default=os.environ.get("S1AIP_EXCHANGE_CLIENT", "s1aip"))
     a.add_argument("--num-ctx", type=int, default=8192, help="model context window when reading S2")
     a.add_argument("--max-steps", type=int, help="model calls per question, tools included (default 6, or 8 with --propose)")
-    a.add_argument("--model", default=os.environ.get("S1AIP_MODEL", "qwen2.5:7b"))
+    a.add_argument("--model", default=os.environ.get("S1AIP_MODEL", DEFAULT_MODEL))
     a.add_argument("--backend", choices=["ollama", "fake"], default="ollama")
     a.add_argument("--user", default=os.environ.get("S1AIP_USER") or getpass.getuser(), help="name recorded when not reading S2 (unverified)")
     a.add_argument("--temperature", type=float, default=0.0)
@@ -187,6 +256,29 @@ def parser() -> argparse.ArgumentParser:
     s.set_defaults(fn=cmd_trace_show)
     tsub.add_parser("verify", help="check the whole hash chain").set_defaults(fn=cmd_trace_verify)
     tsub.add_parser("head", help="print the chain's head hash").set_defaults(fn=cmd_trace_head)
+
+    e = sub.add_parser("eval", help="run eval suites against the fixture world, and gate releases on them")
+    esub = e.add_subparsers(dest="ecmd", required=True)
+    er = esub.add_parser("run", help="run suites (all by default) and save a result per suite")
+    er.add_argument("suite", nargs="*", help="suite names (evals/suites/<name>.json)")
+    er.add_argument("--model", default=os.environ.get("S1AIP_MODEL", DEFAULT_MODEL))
+    er.add_argument("--prompt", help="prompt id@version to evaluate instead of the suite's latest")
+    er.add_argument("--case", action="append", help="run only this case (repeatable); the result is not saved")
+    er.add_argument("--backend", choices=["ollama", "fake"], default="ollama")
+    er.add_argument("--root", default=".", help="the repository root")
+    er.set_defaults(fn=cmd_eval_run)
+    for name, fn, text in (
+        ("gate", cmd_eval_gate, "check the latest prompts and the model against the baseline; exit 1 if refused"),
+        ("accept", cmd_eval_accept, "move the baseline to the candidates, if the gate passes"),
+    ):
+        g = esub.add_parser(name, help=text)
+        g.add_argument("--model", help="default: the baseline's model")
+        g.add_argument("--root", default=".")
+        if name == "gate":
+            g.add_argument("--offline", action="store_true", help="gate by model name only, without asking ollama for its digest")
+        else:
+            g.set_defaults(offline=True)
+        g.set_defaults(fn=fn)
 
     sub.add_parser("prompts", help="list prompts and their hashes").set_defaults(fn=cmd_prompts)
     sub.add_parser("models", help="list models installed in ollama").set_defaults(fn=cmd_models)

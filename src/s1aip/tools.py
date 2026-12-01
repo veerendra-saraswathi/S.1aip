@@ -247,7 +247,18 @@ class Registry:
             )
 
         def triage_queue(c: S2Client, a: dict) -> ToolResult:
-            q = c.triage_queue(a["rule"])
+            try:
+                q = c.triage_queue(a["rule"])
+            except S2Error as e:
+                if e.status != 404:
+                    raise
+                # Name the queues that do exist, so a model that guessed a name can try again.
+                names = [x["rule"]["api_name"] for x in c.triage_queues()]
+                return ToolResult(
+                    "not_found",
+                    f"No triage queue {a['rule']!r}. Queues you can read: {', '.join(names) or 'none'}.",
+                    http_status=404,
+                )
             items = q.get("items") or []
             self.guard([i["object"] for i in items])
             return ToolResult(

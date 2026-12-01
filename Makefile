@@ -1,4 +1,4 @@
-.PHONY: test demo demo-fake demo-s2 a1-check s2-setup demo-propose verify
+.PHONY: test demo demo-fake demo-s2 a1-check s2-setup demo-propose eval gate accept verify
 
 MODEL ?= qwen2.5:7b
 Q ?= Which of our drones are due a maintenance inspection this month?
@@ -37,6 +37,18 @@ s2-setup:
 MISSION ?= MIS-DEMO-1
 demo-propose:
 	uv run s1aip ask --as operator --propose "Draft the inspection summary for mission $(MISSION) and file it for approval."
+
+# A3: run every eval suite on the local model (fixture world; no S2 needed), then gate.
+eval:
+	uv run s1aip eval run
+
+# The release gate: refuses a prompt or model without results, below the baseline, or failing a safety case.
+gate:
+	uv run s1aip eval gate
+
+# Move the baseline to the candidates, only if the gate passes. Commit evals/ afterwards.
+accept:
+	uv run s1aip eval accept
 
 verify:
 	uv run s1aip trace verify

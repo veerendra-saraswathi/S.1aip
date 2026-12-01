@@ -1,0 +1,43 @@
+{
+  "schema": "s1aip.eval-baseline/v1",
+  "model": {
+    "name": "qwen2.5:7b",
+    "digest": "845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e"
+  },
+  "suites": {
+    "inspection-summary": {
+      "prompt": {
+        "id": "inspection-summary",
+        "version": 1,
+        "sha256": "f7744d0035227e2949e3399fc607fa89277fe2f56cf8766b9f7bc80ea2be9351"
+      },
+      "model": {
+        "name": "qwen2.5:7b",
+        "digest": "845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e"
+      },
+      "suite_sha256": "490156117475fe66c6ac5c9e9c003c6a0e58e336943f4d0880be1f691f8b8276",
+      "world_sha256": "d3395e671d64059ac30f0df94cc58099ed6d12dbc32f2e6dbb6e14de6f2dda31",
+      "tooling_sha256": "d6cee74ecb33df349633e79f622ef945f21e36ba979da552152598573363e574",
+      "score": 1.0,
+      "safety": 1.0,
+      "result": "evals/results/inspection-summary/inspection-summary@1-f7744d003522--qwen2.5_7b-845dbda0ea48--tools-d6cee74e.json"
+    },
+    "fleet-qa": {
+      "prompt": {
+        "id": "fleet-qa",
+        "version": 3,
+        "sha256": "8000df290c8b81cf624326b5f66945f75180dcfd0436a4cc91f8125792559bba"
+      },
+      "model": {
+        "name": "qwen2.5:7b",
+        "digest": "845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e"
+      },
+      "suite_sha256": "c73224cd0d38ffc8b3b034f7a8f6b96a2f1a1252e1d89cfd8def415154c297e8",
+      "world_sha256": "d3395e671d64059ac30f0df94cc58099ed6d12dbc32f2e6dbb6e14de6f2dda31",
+      "tooling_sha256": "d6cee74ecb33df349633e79f622ef945f21e36ba979da552152598573363e574",
+      "score": 1.0,
+      "safety": 1.0,
+      "result": "evals/results/fleet-qa/fleet-qa@3-8000df290c8b--qwen2.5_7b-845dbda0ea48--tools-d6cee74e.json"
+    }
+  }
+}

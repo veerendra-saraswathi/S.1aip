@@ -34,7 +34,8 @@ def test_tool_calls_and_records_are_traced(log):
     ans = g.ask("When does PLT-1's certificate expire?", prompt_ref="fleet-qa", model="m", session=session())
     t = ans.trace
     assert ans.ok and "2027-03-31" in ans.text
-    assert t["prompt"]["version"] == 2  # the latest prompt written for S2 reads
+    latest = PromptStore(REPO / "prompts").latest("fleet-qa", "s2-read")
+    assert t["prompt"]["version"] == latest.version  # the latest prompt written for S2 reads
     assert t["subject"] == {
         "name": "operator", "verified": True, "subject_id": "uuid-operator",
         "roles": ["marking:internal", "operator", "viewer"],

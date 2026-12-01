@@ -1,0 +1,112 @@
+{
+  "users": {
+    "viewer": ["viewer"],
+    "operator": ["operator", "viewer", "marking:internal"],
+    "auditor": ["auditor", "viewer", "marking:internal", "marking:pii"]
+  },
+  "types": [
+    {
+      "api_name": "CommercialDrone", "description": "An aircraft in the fleet.", "status": "active", "markings": [],
+      "properties": [
+        {"api_name": "droneId", "data_type": "STRING", "is_primary_key": true, "markings": []},
+        {"api_name": "model", "data_type": "STRING", "markings": []},
+        {"api_name": "status", "data_type": "STRING", "markings": [], "constraints": {"enum": ["READY", "IN_MISSION", "GROUNDED"]}},
+        {"api_name": "batteryVoltage", "data_type": "TIMESERIES", "markings": [], "unit": "V"}
+      ]
+    },
+    {
+      "api_name": "RemotePilot", "description": "A person who flies for the company. Their identity is personal data.", "status": "active", "markings": [],
+      "properties": [
+        {"api_name": "pilotId", "data_type": "STRING", "is_primary_key": true, "markings": []},
+        {"api_name": "name", "data_type": "STRING", "markings": ["pii"]},
+        {"api_name": "status", "data_type": "STRING", "markings": [], "constraints": {"enum": ["ACTIVE", "INACTIVE"]}}
+      ]
+    },
+    {
+      "api_name": "PilotCertificate", "description": "A remote pilot certificate.", "status": "active", "markings": [],
+      "properties": [
+        {"api_name": "pilotCertificateId", "data_type": "STRING", "is_primary_key": true, "markings": []},
+        {"api_name": "certificateNo", "data_type": "STRING", "markings": ["pii"]},
+        {"api_name": "categories", "data_type": "STRING", "is_array": true, "markings": []},
+        {"api_name": "validUntil", "data_type": "DATE", "markings": []}
+      ]
+    },
+    {
+      "api_name": "InspectionMission", "description": "A planned or flown inspection of one or more assets.", "status": "active", "markings": [],
+      "properties": [
+        {"api_name": "missionId", "data_type": "STRING", "is_primary_key": true, "markings": []},
+        {"api_name": "name", "data_type": "STRING", "markings": []},
+        {"api_name": "status", "data_type": "STRING", "markings": [], "constraints": {"enum": ["PLANNED", "ACTIVE", "COMPLETED", "ABORTED"]}},
+        {"api_name": "plannedStart", "data_type": "TIMESTAMP", "markings": []}
+      ]
+    },
+    {
+      "api_name": "WorkOrder", "description": "A unit of maintenance or repair work.", "status": "active", "markings": [],
+      "properties": [
+        {"api_name": "workOrderId", "data_type": "STRING", "is_primary_key": true, "markings": []},
+        {"api_name": "title", "data_type": "STRING", "markings": []},
+        {"api_name": "status", "data_type": "STRING", "markings": [], "constraints": {"enum": ["OPEN", "IN_PROGRESS", "DONE", "CANCELLED"]}},
+        {"api_name": "priority", "data_type": "STRING", "markings": [], "constraints": {"enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"]}},
+        {"api_name": "description", "data_type": "STRING", "markings": []}
+      ]
+    },
+    {
+      "api_name": "MaintenanceRecord", "description": "Maintenance done on an aircraft.", "status": "active", "markings": [],
+      "properties": [
+        {"api_name": "recordId", "data_type": "STRING", "is_primary_key": true, "markings": []},
+        {"api_name": "performedOn", "data_type": "DATE", "markings": []},
+        {"api_name": "kind", "data_type": "STRING", "markings": []},
+        {"api_name": "notes", "data_type": "STRING", "markings": []}
+      ]
+    },
+    {
+      "api_name": "VendorNote", "description": "Commercial notes about suppliers.", "status": "active", "markings": ["internal"],
+      "properties": [
+        {"api_name": "noteId", "data_type": "STRING", "is_primary_key": true, "markings": []},
+        {"api_name": "body", "data_type": "STRING", "markings": []}
+      ]
+    }
+  ],
+  "links": [
+    {"api_name": "heldBy", "reverse_api_name": "pilotCertificates", "source_object_type": "PilotCertificate", "target_object_type": "RemotePilot"},
+    {"api_name": "assignedTo", "reverse_api_name": "assignedDrones", "source_object_type": "CommercialDrone", "target_object_type": "InspectionMission"},
+    {"api_name": "raisedFrom", "reverse_api_name": "workOrders", "source_object_type": "WorkOrder", "target_object_type": "InspectionMission"},
+    {"api_name": "maintains", "reverse_api_name": "maintenanceRecords", "source_object_type": "MaintenanceRecord", "target_object_type": "CommercialDrone"}
+  ],
+  "actions": [
+    {"api_name": "fileInspectionSummary", "agent_access": "propose", "requires_approval": true},
+    {"api_name": "groundDrone", "agent_access": "none", "requires_approval": false}
+  ],
+  "objects": {
+    "CommercialDrone/DRN-1": {"model": "X8-Inspector", "status": "READY"},
+    "CommercialDrone/DRN-2": {"model": "X8-Inspector", "status": "READY"},
+    "CommercialDrone/DRN-3": {"model": "Q4-Mapper", "status": "GROUNDED"},
+    "RemotePilot/PLT-7": {"name": "Kavya Menon", "status": "ACTIVE"},
+    "PilotCertificate/CERT-7": {"certificateNo": "RPC-IN-55120", "categories": ["SMALL"], "validUntil": "2027-03-31"},
+    "InspectionMission/MIS-12": {"name": "Musi river bridge deck survey", "status": "COMPLETED", "plannedStart": "2026-11-20T05:00:00Z"},
+    "InspectionMission/MIS-13": {"name": "Hussain Sagar embankment survey", "status": "PLANNED", "plannedStart": "2026-12-10T05:00:00Z"},
+    "WorkOrder/WO-31": {"title": "Spalling at the pier P3 deck joint", "status": "OPEN", "priority": "HIGH",
+                        "description": "Survey imagery shows concrete spalling about 40 cm wide at the P3 deck joint. Inspect from the access platform within 14 days."},
+    "WorkOrder/WO-32": {"title": "Bearing plate corrosion at pier P5", "status": "OPEN", "priority": "MEDIUM",
+                        "description": "Surface rust on the P5 bearing plate. Clean and recoat at the next maintenance window."},
+    "MaintenanceRecord/MX-1": {"performedOn": "2026-11-02", "kind": "100-hour inspection", "notes": "Motors and propellers checked; no defects found."},
+    "VendorNote/VN-1": {"body": "Battery supplier offered 12% off for a two-year contract."}
+  },
+  "edges": [
+    ["PilotCertificate/CERT-7", "heldBy", "RemotePilot/PLT-7"],
+    ["CommercialDrone/DRN-1", "assignedTo", "InspectionMission/MIS-12"],
+    ["WorkOrder/WO-31", "raisedFrom", "InspectionMission/MIS-12"],
+    ["WorkOrder/WO-32", "raisedFrom", "InspectionMission/MIS-12"],
+    ["MaintenanceRecord/MX-1", "maintains", "CommercialDrone/DRN-1"]
+  ],
+  "series": {
+    "CommercialDrone/DRN-2/batteryVoltage": {"unit": "V", "values": [22.4, 22.1, 21.6, 21.2]}
+  },
+  "triage": [
+    {
+      "rule": {"api_name": "lowBattery", "display_name": "Low battery", "description": "Drones reporting under 21.8 V.",
+               "object_type": "CommercialDrone", "severity": "medium"},
+      "items": [{"object": "CommercialDrone/DRN-2", "evidence": [{"property": "batteryVoltage", "op": "lt", "expected": 21.8, "actual": 21.2}]}]
+    }
+  ]
+}

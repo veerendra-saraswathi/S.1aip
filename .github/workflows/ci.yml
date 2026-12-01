@@ -17,3 +17,5 @@ jobs:
       - run: uv python install 3.13
       - run: make test
       - run: make demo-fake
+      # The release gate, by model name: CI has no model, so results are made locally (make eval).
+      - run: uv run s1aip eval gate --offline
