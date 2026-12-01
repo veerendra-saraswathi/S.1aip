@@ -61,7 +61,7 @@ Actions, approvals and audit that bind a human user.
 | A1 ✅ | Read tools over S2 (fleet, builds, requirements) under the user's identity | An auditor's agent can't see what an auditor can't see |
 | A2 ✅ | Proposal tool: an agent files an Action for approval | A draft inspection summary lands in Approvals with its evidence |
 | A3 ✅ | Eval suites and a release gate | A prompt change that drops a score is refused |
-| A4 | Delivery through S.1apo; offline model bundle | A model moves across an air gap and is verified |
+| A4 ✅ | Delivery through S.1apo; offline model bundle | A model moves across an air gap and is verified |
 
 ## Status
 
@@ -86,7 +86,7 @@ to fetch on an air-gapped site) against Ollama, or a fake backend for tests.
 
 ```sh
 uv sync
-make test                       # 123 tests, no model or S2 needed
+make test                       # 133 tests, no model or S2 needed
 make demo                       # two questions to a local qwen2.5:7b, then verify the chain
 uv run s1aip ask "Is D-7 due an inspection?"
 uv run s1aip trace show last
@@ -292,3 +292,74 @@ make accept    # move the baseline, only if the gate passes; then commit evals/
 - **Results are made locally** (CI has no model) and committed. CI's gate
   checks them by model name, not digest. Signing them is A4 work: delivery
   through S.1apo.
+
+**A4 is built.** A release is the gated model with its prompts and evidence, as
+one S.1apo bundle. S.1apo's frozen release manifest v1 already had the `model`
+and `config` kinds, so nothing in S.1apo changed.
+
+- **`s1aip release stage`** gathers one release. It refuses unless the eval gate
+  passes for the model Ollama has *installed*, by digest. A release holds:
+  - the model as Ollama stores it: the manifest, whose SHA-256 *is* the model's
+    digest, and its blobs (weights, template, system prompt, licence, config),
+    unchanged and hard-linked, so staging copies nothing
+  - the prompts the baseline names
+  - the eval suites, world, baseline and results
+  - S.1aip's own wheel
+  - `s1aip-release.json`, a lock naming every file, its hash and the gate's
+    scores
+- **`make release`** stages it. Then `s1apo bundle` packs it, `cosign` signs it
+  offline with S.1apo's key, and `s1apo verify` checks it. The target deletes
+  nothing.
+- **`s1aip release install`** runs `s1apo verify` first. Then it checks the
+  bundle on its own terms:
+  - every blob must hash to its name (Ollama's storage is content-addressed)
+  - the manifest must hash to the locked digest
+  - every other file must match the lock
+
+  It installs the blobs and manifest into an Ollama models folder (the manifest
+  last, so Ollama never sees a half-installed model), and the prompts and evals
+  into an S.1aip folder. It refuses to overwrite anything different.
+- **`s1aip release check`** asks an Ollama serving that folder whether it
+  reports the locked digest.
+
+```sh
+make release                                   # dist/release-0.4.0/bundle, signed and verified
+s1aip release install BUNDLE --s1apo ~/S.1apo/bin/s1apo --key KEY.pub --models-dir OLLAMA_MODELS --root DIR
+s1aip --ollama-url URL release check --root DIR
+```
+
+**Across an air gap, on this Mac, 2026-12-02**
+
+1. **Site A**, `make release`: s1aip 0.4.0 from commit `dd734b1` (clean),
+   16 artifacts, about 33 seconds.
+   - the 4,683,073,952-byte weights were bundled
+   - the manifest's hash, `845dbda0ea48…`, is the model's digest
+   - the gate passed: fleet-qa@3 at 1.00, inspection-summary@1 at 1.00
+2. **The gap:** the signed bundle crossed as one file, `transfer.tar` (4.7 GB),
+   unpacked into a separate site B folder.
+3. **Site B:**
+   - `s1apo verify` accepted the bundle
+   - S.1aip 0.4.0 was installed from the wheel *inside the verified bundle*,
+     into a fresh environment
+   - that copy ran `release install`: 14 files installed
+   - a second Ollama, on port 11435 and reading only site B's models folder,
+     reported `qwen2.5:7b 845dbda0ea48…`: byte for byte, the model site A tested
+   - `release check` and `eval gate` both passed at site B
+   - the full fleet-qa suite, run live on site B's Ollama, scored **7/7**, the
+     same as site A's baseline
+4. **Tampering:** one sentence was changed in a prompt in a copy of the bundle.
+   `s1apo verify` refused it (the prompt is 2,209 bytes; the manifest says
+   2,203), and `release install` stopped there, before writing anything.
+
+**Limits**
+
+- **The dev key signed this release.** A real release uses a release key kept
+  off the build machine, as S.1apo's `make keys` describes.
+- **The bundle crossed as a plain tar**, verified on arrival. S.1apo's own
+  `export`/`import` go through a registry on each side, and weren't run for a
+  4.7 GB model on this machine.
+- **Only Ollama library models are supported** (`name:tag`), stored as Ollama
+  stores them. A GGUF from elsewhere would first need an Ollama manifest.
+- **S.1apo doesn't roll out the release.** Node assignment, the rollout policy
+  and rollback for model releases are S.1apo's existing machinery, not yet
+  exercised for S.1aip.
