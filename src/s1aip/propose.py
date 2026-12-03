@@ -22,6 +22,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 
+from .ontology import Actions, ContractError, Transport
 from .s2 import Identity, S2Client, S2Error
 from .tools import ToolResult, _check
 from .trace import canonical
@@ -82,6 +83,10 @@ class Proposer:
     def __init__(self, agent: S2Client, identity: Identity):
         self.agent = agent
         self.identity = identity
+        # Typed from S2's packs (s2-codegen, `make ontology-client`): a renamed or newly
+        # required parameter fails the type check and the tests, not a proposal in the field.
+        transport: Transport = agent
+        self.actions = Actions(transport)
 
     @classmethod
     def open(cls, agent: S2Client, asker: Identity) -> Proposer:
@@ -162,7 +167,7 @@ class Proposer:
             f"Evidence: {', '.join(evidence)}. "
             "The summary is model-written: check it against the evidence before approving."
         )[:4000]
-        record = {
+        record: dict = {
             "action": ACTION,
             "draft_id": draft_id,
             "evidence": evidence,
@@ -170,19 +175,35 @@ class Proposer:
             "on_behalf_of": self.identity.on_behalf_of,
         }
         try:
-            ex = self.agent.apply_action(ACTION, params, rationale, idempotency_key=ctx.trace_id)
+            ex = self.actions.file_inspection_summary(
+                draft_id=draft_id,
+                mission_id=args["mission_id"],
+                title=args["title"],
+                summary=args["summary"],
+                findings=params["findings"],
+                evidence=evidence,
+                draft_trace_id=ctx.trace_id,
+                draft_model=ctx.model_label,
+                draft_prompt=ctx.prompt_label,
+                rationale=rationale,
+                idempotency_key=ctx.trace_id,
+            )
         except S2Error as e:
             record.update(status="refused", http_status=e.status, error=e.message)
             status = "denied" if e.status in (401, 403) else "error"
             return ToolResult(status, f"S2 refused the proposal: {e.message}", http_status=e.status), record
-        record.update(status=ex.get("status"), execution_id=ex.get("id"), actor_type=ex.get("actor_type"))
+        except ContractError as e:
+            # S2 answered, but not as the packs this client was built from say it should.
+            record.update(status="error", error=f"contract: {e}")
+            return ToolResult("error", "S2's answer did not match the ontology this assistant was built for."), record
+        record.update(status=ex.status, execution_id=ex.id, actor_type=ex.actor_type)
         return (
             ToolResult(
                 "ok",
                 {
                     "filed": True,
-                    "status": ex.get("status"),
-                    "execution_id": ex.get("id"),
+                    "status": ex.status,
+                    "execution_id": ex.id,
                     "draft_id": draft_id,
                     "evidence": evidence,
                     "note": "Filed for approval. It is not accepted until a second person approves it in S2 Approvals.",

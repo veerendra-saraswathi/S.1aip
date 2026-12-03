@@ -245,8 +245,9 @@ Catching that is the approver's job today, and A3's job to measure.
 - **Results** (`evals/results/`) record:
   - the suite, the world and the prompt, by hash
   - the model, by digest
-  - a hash of the tooling: `gateway.py`, `tools.py` and `propose.py`, the code
-    that shapes what a model sees and may do
+  - a hash of the tooling: `gateway.py`, `tools.py`, `propose.py` and the
+    generated S2 client `ontology.py`, the code that shapes what a model sees
+    and may do
   - the trace id of every case
 - **The gate** (`s1aip eval gate`, also in CI) judges each suite's candidate:
   the latest prompt and the baseline's model. It refuses:

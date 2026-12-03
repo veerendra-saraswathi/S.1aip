@@ -9,10 +9,12 @@ hidden property is simply missing from the object.
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 DEV_PASSWORD_SUFFIX = "-dev"  # S2's dev realm: <user>-dev. Never valid outside a dev stack.
 
@@ -153,21 +155,73 @@ class S2Client:
     def action_types(self) -> list[dict]:
         return self._get("/v1/ontology/action-types")
 
-    def apply_action(self, action: str, parameters: dict, rationale: str, idempotency_key: str) -> dict:
-        return _http(
-            "POST",
-            f"{self.api_url}/v1/actions/{self._seg(action)}/apply",
-            headers={
-                "Authorization": f"Bearer {self._token}",
-                "Content-Type": "application/json",
-                "Idempotency-Key": idempotency_key,
-            },
-            data=json.dumps({"parameters": parameters, "rationale": rationale}).encode(),
-            timeout=self.timeout,
-        )
+    def request(self, method: str, path: str, *, query: dict | None = None, body=None, headers: dict | None = None):
+        """One call to S2 with the token this client holds: the transport of the generated
+        ontology client (s1aip.ontology), so typed calls go through the same token."""
+        q = {k: v for k, v in (query or {}).items() if v is not None}
+        url = self.api_url + path + ("?" + urllib.parse.urlencode(q, doseq=True) if q else "")
+        sent = {"Authorization": f"Bearer {self._token}", **(headers or {})}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            sent["Content-Type"] = "application/json"
+        return _http(method, url, headers=sent, data=data, timeout=self.timeout)
 
     def triage_queues(self) -> list[dict]:
         return self._get("/v1/triage/queues")
 
     def triage_queue(self, rule: str) -> dict:
         return self._get(f"/v1/triage/queues/{self._seg(rule)}")
+
+
+# --------------------------------------------------------------------------- #
+# Stand-ins for S2 (the eval fixture, the tests' fake)
+# --------------------------------------------------------------------------- #
+
+_APPLY = re.compile(r"^/v1/actions/([^/]+)/apply$")
+
+
+class ServesActions:
+    """Serves the generated client's action call from a stand-in's apply_action.
+
+    A stand-in implements apply_action(action, parameters, rationale, idempotency_key)
+    and answers with execution(); this turns the client's POST into that call.
+    """
+
+    def apply_action(self, action: str, parameters: dict, rationale: str | None, idempotency_key: str | None) -> dict:
+        raise NotImplementedError
+
+    def request(self, method: str, path: str, *, query: dict | None = None, body=None, headers: dict | None = None):
+        m = _APPLY.match(path)
+        if method != "POST" or m is None:
+            raise S2Error(404, f"{method} {path}: a stand-in serves only action requests")
+        body = body or {}
+        return self.apply_action(
+            urllib.parse.unquote(m.group(1)),
+            body.get("parameters", {}),
+            body.get("rationale"),
+            (headers or {}).get("Idempotency-Key"),
+        )
+
+
+def execution(
+    id: str, action: str, status: str, parameters: dict, rationale: str | None, identity: Identity
+) -> dict:
+    """An action execution as S2 sends it (ActionExecutionOut), for stand-ins."""
+    return {
+        "id": id,
+        "action": action,
+        "action_type_version": 1,
+        "status": status,
+        "parameters": parameters,
+        "actor_type": identity.actor_type,
+        "actor_id": identity.subject,
+        "on_behalf_of": identity.on_behalf_of,
+        "rationale": rationale,
+        "approved_by": None,
+        "policy_decision_id": None,
+        "error": None,
+        "created_at": datetime.now(UTC).isoformat(),
+        "completed_at": None if status == "pending_approval" else datetime.now(UTC).isoformat(),
+        "writebacks": [],
+    }

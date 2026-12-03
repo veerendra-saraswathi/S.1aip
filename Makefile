@@ -1,10 +1,17 @@
-.PHONY: test demo demo-fake demo-s2 a1-check s2-setup demo-propose eval gate accept release verify
+.PHONY: test ontology-client demo demo-fake demo-s2 a1-check s2-setup demo-propose eval gate accept release verify
 
 MODEL ?= qwen2.5:7b
 Q ?= Which of our drones are due a maintenance inspection this month?
 
 test:
 	uv run pytest -q
+
+# The typed S2 client, from S2's core-fleet pack and ours, by S2's s2-codegen. Run it after
+# either pack changes, and commit src/s1aip/ontology.py. Needs an S2 checkout.
+S2_DIR ?= ../S2
+ontology-client:
+	cd $(S2_DIR) && uv run s2-codegen python --pack ontologies/core-fleet/pack.yaml \
+		--pack $(CURDIR)/ontologies/inspection-drafts/pack.json -o $(CURDIR)/src/s1aip/ontology.py
 
 # Ask a local model through the gateway (needs ollama with $(MODEL)), then check the chain.
 demo:

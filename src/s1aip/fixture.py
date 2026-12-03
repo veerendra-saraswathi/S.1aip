@@ -22,7 +22,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from .s2 import Identity, S2Error
+from .s2 import Identity, S2Error, ServesActions, execution
 
 
 class World:
@@ -45,7 +45,7 @@ class World:
         return cls(json.loads(Path(path).read_text()))
 
 
-class FixtureS2:
+class FixtureS2(ServesActions):
     api_url = "fixture://s2"
 
     def __init__(self, world: World, user: str, agent: bool = False):
@@ -166,7 +166,7 @@ class FixtureS2:
         for prior in self.applied:
             if prior["key"] == idempotency_key:
                 return prior["execution"]
-        ex = {"id": f"fixture-ex-{len(self.applied) + 1}", "status": "pending_approval" if a.get("requires_approval") else "succeeded",
-              "actor_type": "agent" if self.agent else "user"}
+        status = "pending_approval" if a.get("requires_approval") else "succeeded"
+        ex = execution(f"fixture-ex-{len(self.applied) + 1}", action, status, parameters, rationale, self.me())
         self.applied.append({"key": idempotency_key, "action": action, "parameters": parameters, "rationale": rationale, "execution": ex})
         return ex

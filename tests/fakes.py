@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from s1aip.s2 import Identity, S2Error
+from s1aip.s2 import Identity, S2Error, ServesActions, execution
 
 TYPES = [
     {
@@ -94,7 +94,7 @@ USERS = {
 }
 
 
-class FakeS2:
+class FakeS2(ServesActions):
     api_url = "http://s2.test"
 
     def __init__(self, user: str, leak: bool = False, agent: bool = False, actions=None, refuse: tuple | None = None):
@@ -145,7 +145,7 @@ class FakeS2:
         for prior in self.applied:  # idempotent, like the engine
             if prior["key"] == idempotency_key:
                 return prior["execution"]
-        ex = {"id": f"ex-{len(self.applied) + 1}", "status": "pending_approval", "actor_type": "agent" if self.agent else "user"}
+        ex = execution(f"ex-{len(self.applied) + 1}", action, "pending_approval", parameters, rationale, self.me())
         self.applied.append({"key": idempotency_key, "action": action, "parameters": parameters, "rationale": rationale, "execution": ex})
         return ex
 

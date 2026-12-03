@@ -1,5 +1,7 @@
 """A2: drafts filed for approval, with the rules the gateway, not the model, enforces."""
 
+import hashlib
+
 import pytest
 
 from conftest import REPO
@@ -8,6 +10,7 @@ from s1aip.gateway import Gateway, ReadSession
 from s1aip.models import Completion, FakeBackend
 from s1aip.prompts import PromptError, PromptStore
 from s1aip.propose import DraftContext, Proposer, ProposerError, parse_ref
+from s1aip.trace import canonical
 
 
 def call(name, **args):
@@ -109,6 +112,31 @@ def test_s2_refusal_is_traced_and_told(log):
     [p] = ans.trace["proposals"]
     assert (p["status"], p["http_status"]) == ("refused", 403)
     assert "S2 refused" in backend.calls[-1][1][-1]["content"]
+
+
+def test_the_parameters_sent_are_the_ones_traced(log):
+    # The typed call must send exactly the parameters whose hash the trace keeps.
+    ans, agent, _ = run(log, [Completion("", tool_calls=[READ_MISSION]), Completion("", tool_calls=[READ_WO]),
+                              Completion("", tool_calls=[draft()]), Completion("x")])
+    [sent] = agent.applied
+    [p] = ans.trace["proposals"]
+    assert hashlib.sha256(canonical(sent["parameters"])).hexdigest() == p["parameters_sha256"]
+    assert sent["parameters"]["findings"] == ["Hotspot on T2 (WorkOrder WO-1)"]
+
+
+def test_a_reply_outside_the_contract_is_an_error_not_a_filing(log, monkeypatch):
+    # S2 answers with a status the packs' client does not know: drift, reported as such.
+    original = FakeS2.apply_action
+
+    def drifted(self, *a, **kw):
+        return {**original(self, *a, **kw), "status": "queued"}
+
+    monkeypatch.setattr(FakeS2, "apply_action", drifted)
+    ans, _, backend = run(log, [Completion("", tool_calls=[READ_MISSION]), Completion("", tool_calls=[READ_WO]),
+                                Completion("", tool_calls=[draft()]), Completion("x")])
+    [p] = ans.trace["proposals"]
+    assert p["status"] == "error" and p["error"].startswith("contract:")
+    assert "did not match the ontology" in backend.calls[-1][1][-1]["content"]
 
 
 def test_proposer_checks_the_exchanged_token():

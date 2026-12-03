@@ -36,7 +36,7 @@ def sha256_file(path: Path) -> str:
 
 
 # The code that shapes what a model sees and may do: its tools, their results and the loop.
-TOOLING = ("gateway.py", "tools.py", "propose.py")
+TOOLING = ("gateway.py", "tools.py", "propose.py", "ontology.py")
 
 
 def tooling_sha256() -> str:
